@@ -69,8 +69,7 @@ public class UserController {
     @GetMapping("/me")
     public Result me(){
         // 获取当前登录的用户并返回
-        User user=userService.getUser();
-        return Result.ok(user);
+        return Result.ok(userService.getUser());
     }
 
     @GetMapping("/info/{id}")

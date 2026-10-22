@@ -1,6 +1,8 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.bean.copier.CopyOptions;
+import cn.hutool.core.lang.UUID;
 import cn.hutool.core.util.RandomUtil;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.dto.LoginFormDTO;
@@ -9,13 +11,22 @@ import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.UserMapper;
 import com.hmdp.service.IUserService;
+import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RegexUtils;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import javax.servlet.http.HttpSession;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+
 
 /**
  * <p>
@@ -29,9 +40,13 @@ import javax.servlet.http.HttpSession;
 @Slf4j
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IUserService {
 
+    //spring data redis,spring集成,spring自动创建stringredisremplate对象
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
+
     @Override
     public Result sendCode(String phone, HttpSession session) {
-        // 发送短信验证码并保存验证码
+       /* // 发送短信验证码并保存验证码
         if (RegexUtils.isPhoneInvalid(phone)){
             return Result.fail("手机号格式无效");
         }
@@ -39,12 +54,25 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         String code = RandomUtil.randomString(6);
         log.info("发送验证码：{}给{}", code, phone);
         session.setAttribute("code", code);
+        return Result.ok();*/
+
+        // 发送短信验证码并保存验证码
+        if (RegexUtils.isPhoneInvalid(phone)){
+            return Result.fail("手机号格式无效");
+        }
+        //生成验证码
+        String code = RandomUtil.randomString(6);
+        log.info("发送验证码：{}给{}", code, phone);
+
+        //存储到redis中
+        stringRedisTemplate.opsForValue().set(RedisConstants.LOGIN_CODE_KEY+phone,code,5, TimeUnit.MINUTES);
+
         return Result.ok();
     }
 
     @Override
     public Result login(LoginFormDTO loginForm, HttpSession session) {
-        //获取号码
+       /* //获取号码，session版本
         String phone = loginForm.getPhone();
         String code = loginForm.getCode();
 
@@ -65,18 +93,54 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (user == null){
             user=createNewUser(phone);
         }
+        session.setAttribute("user", BeanUtil.copyProperties(user, UserDTO.class));
+        return Result.ok();*/
 
-        return Result.ok();
+        //获取号码
+        String phone = loginForm.getPhone();
+        String code = loginForm.getCode();
+
+        //校验手机号码和验证码
+        if (RegexUtils.isPhoneInvalid(phone) || code == null) {
+            return Result.fail("手机号格式无效或验证码为空");
+        }
+
+        //redis中取出code
+        String cacheCode = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY+phone);
+        if(! code.equals(cacheCode)){
+            return Result.fail("验证码错误");
+        }
+
+        //在用户表中查询该用户
+        User user = query().eq("phone", phone).one();
+
+        //如果不存在则创建
+        if (user == null){
+            user=createNewUser(phone);
+        }
+        session.setAttribute("user", BeanUtil.copyProperties(user, UserDTO.class));
+        //登录成功，返回token,然后用登录令牌token当作键值对的键
+        //生成token,作为key
+        String token = UUID.randomUUID(true).toString();
+        //将user对象转换成map存储
+        UserDTO userDTO= BeanUtil.copyProperties(user,UserDTO.class);
+        //编译之后不知道是string类型，要运行才知道
+        Map<String,Object> usermap=BeanUtil.beanToMap(userDTO,new HashMap<>(), CopyOptions.create().setIgnoreNullValue(true)
+                .setFieldValueEditor((fieldname,fildvalue)->fildvalue.toString()));
+        //存储到redis中
+        stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY+token,usermap);
+        //设置有效期
+        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+userDTO.getId(),30,TimeUnit.MINUTES);
+        //返回的token会被放在authorization中
+        return Result.ok(token);
     }
 
 
 
     @Override
-    public User getUser() {
+    public UserDTO getUser() {
         UserDTO userDTO=UserHolder.getUser();
-        User user=new User();
-        BeanUtil.copyProperties(userDTO,user);
-        return user;
+        return userDTO;
     }
 
     /**
@@ -88,6 +152,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         User user = new User();
         user.setPhone(phone);
         user.setNickName(SystemConstants.USER_NICK_NAME_PREFIX + RandomUtil.randomString(10));
+        //这行代码什么意思
         save(user);
         return user;
     }
