@@ -45,7 +45,7 @@ public class RfreshInterceptor implements HandlerInterceptor {
 
         Map<Object, Object> entries = stringRedisTemplate.opsForHash().entries(RedisConstants.LOGIN_USER_KEY+token);
         //获得对象
-        System.out.println("redis拿到的entries：" + entries);
+
         UserDTO userDTO=new UserDTO();
         BeanUtil.fillBeanWithMap(entries,userDTO, CopyOptions.create().setIgnoreNullValue(true));
 
