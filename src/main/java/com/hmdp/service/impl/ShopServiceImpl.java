@@ -2,6 +2,7 @@ package com.hmdp.service.impl;
 
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSON;
+import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.Shop;
@@ -9,11 +10,14 @@ import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.hmdp.utils.RedisConstants;
+import com.hmdp.utils.RedisData;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 
@@ -30,6 +34,9 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
+
+    //定义一个线程池常量
+    private static final ExecutorService CACHE_REBUILD_EXECUTOR= Executors.newFixedThreadPool(10);
     /**
      * 查询商铺信息
      * @param id
@@ -42,17 +49,84 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
          * 缓存穿透
          */
         //Shop shop = getShopByIdwithCachePenetration(id);
-        /**
-         * 缓存击穿
-         */
 
-        Shop shop=getShopByIdwithCacheBreakdown(id);
+        /**
+         * 互斥锁缓存击穿
+         */
+        //Shop shop=getShopByIdwithCacheBreakdown(id);
+
+        /**
+         * 逻辑过期实现缓存击穿
+         */
+        Shop shop = getShopWithLogicExpire(id);
         return Result.ok(shop);
 
     }
 
     /**
-     * 缓存击穿
+     * 逻辑过期实现缓存击穿
+     * @return
+     */
+    private Shop getShopWithLogicExpire(Long id){
+        //1.去缓存查,string类型存储会是json字符串
+        String s = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
+        //redis未命中，这个地方还是需要做校验，如果为空，直接返回null,这个strutil的isblank可以同时校验null,空串的情况
+        if (StrUtil.isBlank(s)){
+            return null;
+        }
+
+        //2.注逻辑过期其实是一直存在的，没有直接过期,泛型太鸡肋了，会被擦除
+        RedisData logicShop = JSONUtil.toBean(s, RedisData.class);
+        JSONObject data = (JSONObject) logicShop.getData();
+        Shop shop = JSONUtil.toBean(data, Shop.class);
+        //2.所以查到逻辑未过期直接返回
+        if (logicShop.getExpireTime().isAfter(LocalDateTime.now())){
+            System.out.println("数据未过期");
+            return shop;
+        }
+        //3.逻辑过期，抢锁不成功，返回旧数据
+        System.out.println("数据过期");
+        String key=RedisConstants.LOCK_SHOP_KEY+id;
+        Boolean islock=trylock(key);
+        if (islock){
+            // 双重校验：防止别的线程已经更新完缓存
+            String ss = stringRedisTemplate.opsForValue().get(RedisConstants.CACHE_SHOP_KEY + id);
+            if (StrUtil.isBlank(ss)){
+                System.out.println("二次校验为空");
+                deleteLock(key);
+                return null;
+            }
+            RedisData logicShop1 = JSONUtil.toBean(ss, RedisData.class);
+            JSONObject data1 = (JSONObject) logicShop1.getData();
+            Shop shop1 = JSONUtil.toBean(data1, Shop.class);
+            if (logicShop1.getExpireTime().isAfter(LocalDateTime.now())) {
+                // 已经更新好了，不用重建
+                System.out.println("二次校验没有过期");
+                deleteLock(key);
+                return shop1;
+            }
+            //抢到锁，并校验之后，创建新线程
+            CACHE_REBUILD_EXECUTOR.submit(() -> {
+                try {
+                    System.out.println("缓存重建");
+                    this.saveShopRedis(id,30L);
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                } finally {
+                    //由创建的异步任务来删锁
+
+                    deleteLock(key);
+                    System.out.println("缓存创建完成，释放锁");
+                }
+            });
+            }
+
+        //5.未抢到锁，原来那个线程返回旧数据，最后两个一起返回商铺信息就可以
+        return shop;
+    }
+
+    /**
+     * 互斥锁缓存击穿
      * @param id
      * @return
      */
@@ -66,11 +140,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             return shop;
         }
 
+        String key=RedisConstants.LOCK_SHOP_KEY+id;
         //标记一下是否抢到锁
         boolean lock=false;
         try {
             //3.未命中，然后抢锁不成功，休眠,醒后继续迭代
-            lock = trylock(id);
+            lock = trylock(key);
             if (! lock){
                 Thread.sleep(50);
                 return getShopByIdwithCacheBreakdown(id);
@@ -99,7 +174,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             throw new RuntimeException(e);
         } finally {
             if (lock){
-                deleteLock(id);
+                deleteLock(key);
             }
         }
 
@@ -162,24 +237,40 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
     }
 
     /**
-     * 抢商品锁
+     * 从数据库把商铺信息重建缓存中
      * @param id
+     * @param expire
+     */
+    public void saveShopRedis(Long id,Long expire) throws InterruptedException {
+        Shop shop = getById(id);
+        //Thread.sleep(200);
+        //模拟实际查询数据库的时间
+        RedisData<Shop> redisData=new RedisData<>();
+        redisData.setData(shop);
+        redisData.setExpireTime(LocalDateTime.now().plusSeconds(expire));
+        //重建缓存，set在key存在时，相当于修改了
+        stringRedisTemplate.opsForValue().set(RedisConstants.CACHE_SHOP_KEY+id,JSONUtil.toJsonStr(redisData));
+    }
+
+    /**
+     * 抢锁
+     * @param
      * @return
      */
-    private boolean trylock(long id){
+    private boolean trylock(String key){
         Boolean lock = stringRedisTemplate.opsForValue()
-                .setIfAbsent(RedisConstants.LOCK_SHOP_KEY + id, "1");
+                .setIfAbsent(key, "1");
 
         return lock;
 
     }
 
     /**
-     * 释放商品锁
-     * @param id
+     * 释放锁
+     * @param
      * @return
      */
-    private void deleteLock(long id){
-        stringRedisTemplate.delete(RedisConstants.LOCK_SHOP_KEY + id);
+    private void deleteLock(String key){
+        stringRedisTemplate.delete(key);
     }
 }

@@ -17,4 +17,6 @@ public interface IShopService extends IService<Shop> {
     Result getShopById(Long id);
 
     Result updateshopById(Shop shop);
+
+
 }
