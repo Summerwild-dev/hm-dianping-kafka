@@ -118,7 +118,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         if (user == null){
             user=createNewUser(phone);
         }
-        session.setAttribute("user", BeanUtil.copyProperties(user, UserDTO.class));
+        //session.setAttribute("user", BeanUtil.copyProperties(user, UserDTO.class));
         //登录成功，返回token,然后用登录令牌token当作键值对的键
         //生成token,作为key
         String token = UUID.randomUUID(true).toString();

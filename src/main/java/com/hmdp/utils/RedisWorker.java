@@ -26,7 +26,8 @@ public class RedisWorker {
         long nowSecond = now.toEpochSecond(ZoneOffset.UTC);
         long timetamp=nowSecond-beginSecond;
         //2，生成计数器
-        String date= LocalDate.now().toString();
+        DateTimeFormatter timeFormatter= DateTimeFormatter.ofPattern("yy:MM:dd");
+        String date= LocalDate.now().format(timeFormatter);
         Long counter = stringRedisTemplate.opsForValue().increment("cre:" + cacheprefix + ":" + date);
         //3.组合
         return timetamp<<COUNT_BITS | counter;
