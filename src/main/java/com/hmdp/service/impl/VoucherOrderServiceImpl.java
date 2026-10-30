@@ -84,7 +84,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }*/
 
         //不同进程不同线程的分布式锁
-        SimpleRedisLock simpleRedisLock=new SimpleRedisLock(stringRedisTemplate,"killvoucher");
+        Long userid = UserHolder.getUser().getId();
+        SimpleRedisLock simpleRedisLock=new SimpleRedisLock(stringRedisTemplate,"order:"+userid);
         boolean islock = simpleRedisLock.trylock(1200);
         if (!islock){
             return Result.fail("该用户不能重复下单");
