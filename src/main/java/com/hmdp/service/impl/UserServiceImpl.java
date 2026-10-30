@@ -129,8 +129,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
                 .setFieldValueEditor((fieldname,fildvalue)->fildvalue.toString()));
         //存储到redis中
         stringRedisTemplate.opsForHash().putAll(RedisConstants.LOGIN_USER_KEY+token,usermap);
-        //设置有效期
-        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+userDTO.getId(),30,TimeUnit.MINUTES);
+        //设置有效期,先注销
+        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,30,TimeUnit.MINUTES);
         //返回的token会被放在authorization中
         return Result.ok(token);
     }

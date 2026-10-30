@@ -15,4 +15,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 public interface IVoucherOrderService extends IService<VoucherOrder> {
 
     Result killVoucher(Long voucherId);
+
+
+    Result createVoucherid(Long voucherId);
 }

@@ -58,8 +58,8 @@ public class RfreshInterceptor implements HandlerInterceptor {
 
         //保存用户到threadlocal，用来存储信息
         UserHolder.saveUser(userDTO);
-        //只要用户一直在发起请求，更新token的有效期,那个key注意一定是token加前缀
-        stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,30, TimeUnit.MINUTES);
+        //只要用户一直在发起请求，更新token的有效期,那个key注意一定是token加前缀,先把刷新有效期注销
+        //stringRedisTemplate.expire(RedisConstants.LOGIN_USER_KEY+token,30, TimeUnit.MINUTES);
         return true;
     }
 
