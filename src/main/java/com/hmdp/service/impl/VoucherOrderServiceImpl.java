@@ -8,10 +8,13 @@ import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.utils.ILock;
 import com.hmdp.utils.RedisWorker;
+import com.hmdp.utils.SimpleRedisLock;
 import com.hmdp.utils.UserHolder;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +36,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private ISeckillVoucherService iSeckillVoucherService;
     @Autowired
     private RedisWorker redisWorker;
+    //不要自己new,spring管理
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
+
 
 
     /**
@@ -62,8 +69,9 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (seckill.getStock()<=0){
             return Result.fail("优惠卷库存不足");
         }
+
         //校验同一用户只能下一单,查数量，这个地方有查询，有更新还是会存在线程安全问题，可以加锁，一个用户获得自己的锁
-        Long userid = UserHolder.getUser().getId();
+       /* Long userid = UserHolder.getUser().getId();
         //字符串是不可变型，每次tostring会创建一个新的对象，用intern可以在常量池找到同一个
         synchronized (userid.toString().intern()){
             //锁一定加在事务之前，保证事务提交之后再释放锁
@@ -72,11 +80,25 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             // 其实也可以构造注入
             //注意设置暴露代理对象
             IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
+            proxy.createVoucherid(voucherId);
+        }*/
+
+        //不同进程不同线程的分布式锁
+        SimpleRedisLock simpleRedisLock=new SimpleRedisLock(stringRedisTemplate,"killvoucher");
+        boolean islock = simpleRedisLock.trylock(1200);
+        if (!islock){
+            return Result.fail("该用户不能重复下单");
+        }
+        //抢到锁之后
+        try {
+            IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
             return proxy.createVoucherid(voucherId);
+        } finally {
+            simpleRedisLock.unlock();
         }
     }
 
-    /**
+    /** return
      * 一个用户下一单
      * @param voucherId
      * @return
