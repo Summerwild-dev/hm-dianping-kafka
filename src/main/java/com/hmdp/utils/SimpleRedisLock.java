@@ -2,9 +2,12 @@ package com.hmdp.utils;
 
 import cn.hutool.core.lang.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 
 //不要加component，不需要交给spring容器管理
@@ -24,8 +27,16 @@ public class SimpleRedisLock implements ILock{
         this.lockname =lockname;
     }
 
+    //定义一个脚本常量，启动只加载一次
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT;
+    static {
+         UNLOCK_SCRIPT=new DefaultRedisScript<>();
+         UNLOCK_SCRIPT.setLocation(new ClassPathResource("unlock.lua"));
+         UNLOCK_SCRIPT.setResultType(Long.class);
+    }
 
-    @Override
+
+   /* @Override
     public void unlock() {
         long threadId = Thread.currentThread().getId();
         String threadValue=thread_prefix+threadId;
@@ -34,7 +45,15 @@ public class SimpleRedisLock implements ILock{
             stringRedisTemplate.delete(key_prefix + lockname);
         }
 
+    }*/
+
+    //基于lua脚本释放锁，保证原子性
+    @Override
+    public void unlock() {
+        stringRedisTemplate.execute(UNLOCK_SCRIPT, Collections.singletonList(key_prefix+lockname)
+                                  ,thread_prefix+Thread.currentThread().getId());
     }
+
 
     @Override
     //要区分不同进程，还有是否同一用户
@@ -44,7 +63,7 @@ public class SimpleRedisLock implements ILock{
         Boolean success = stringRedisTemplate.opsForValue()
                 //识别不同类别的不同用户的锁，一个用户只能抢一把
                 .setIfAbsent(key_prefix + lockname, thread_prefix+threadId,
-                timeoutsec, TimeUnit.SECONDS);
+                        timeoutsec, TimeUnit.SECONDS);
         return Boolean.TRUE.equals(success);
     }
 }
