@@ -8,17 +8,23 @@ import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.hmdp.utils.ILock;
-import com.hmdp.utils.RedisWorker;
-import com.hmdp.utils.SimpleRedisLock;
-import com.hmdp.utils.UserHolder;
+import com.hmdp.utils.*;
+import io.netty.util.concurrent.SingleThreadEventExecutor;
+import lombok.SneakyThrows;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import javax.annotation.PostConstruct;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
 
 /**
  * <p>
@@ -28,6 +34,7 @@ import java.time.LocalDateTime;
  * @author 虎哥
  * @since 2021-12-22
  */
+@Slf4j
 @Service
 public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, VoucherOrder> implements IVoucherOrderService {
 
@@ -40,14 +47,108 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
 
+    //加入秒杀资格lua脚本
+    private static final DefaultRedisScript<Long> sekillQualify;
+    static {
+        //不要忘记new对象
+        sekillQualify=new DefaultRedisScript<>();
+        sekillQualify.setLocation(new ClassPathResource("seckill_qualify.lua"));
+        sekillQualify.setResultType(Long.class);
+    }
 
+    //定义阻塞队列
+    private BlockingQueue<VoucherOrder> orderTasks=new ArrayBlockingQueue<>(1024*1024);
+   //定义线程池
+    private static final ExecutorService SEKILL_ORDER_EXECUTOR=Executors.newSingleThreadExecutor();
+
+
+    //定义一个优惠卷订单处理器,其实就是定义任务类
+    private class VoucherOrderHandler implements Runnable{
+        @Override
+        public void run() {
+            while (true){
+                try {
+                    //获取队列中的订单信息
+                    VoucherOrder order = orderTasks.take();
+                    //把订单信息加入到数据库
+                    handleVoucherOrder(order);
+                } catch (Exception e) {
+                    log.error("订单处理异常",e);
+                    e.printStackTrace();
+                }
+            }
+        }
+    }
+
+    // 项目Bean初始化完成，自动启动线程
+    @PostConstruct
+    public void initHandler() {
+       SEKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandler());
+    }
+
+    @Transactional
+    //处理订单
+    public void handleVoucherOrder(VoucherOrder order) {
+
+        //校验同一用户只能下一单
+        Long userid = order.getUserId();
+        Integer count = query().eq("voucher_id", order.getVoucherId())
+                .eq("user_id", userid).count();
+        if (count>0){
+            log.info("重复购买");
+            return;
+        }
+        //库存减1
+        boolean success = iSeckillVoucherService.update()
+                .eq("voucher_id", order.getVoucherId())
+                .gt("stock", 0)
+                //数据库自行减一
+                .setSql("stock=stock-1")
+                .update();
+        if (!success){
+            log.info("秒杀失败");
+            return;
+        }
+        save(order);
+    }
 
     /**
-     * 抢秒杀卷
+     * 抢秒杀卷(秒杀优化)
      * @param voucherId
      * @return
      */
     @Override
+    public Result killVoucher(Long voucherId) {
+        //调用lua脚本判断是否有秒杀资格
+        String stckKey=RedisConstants.SECKILL_STOCK_KEY+voucherId;
+        String orderKey=RedisConstants.SECKILL_ORDER_KEY+voucherId;
+        Long userid = UserHolder.getUser().getId();
+        //调用list工具类,调用lua脚本保证原子性
+        Long flag = stringRedisTemplate.execute(sekillQualify, List.of(stckKey, orderKey), userid.toString());
+        if (flag==1){
+            return Result.fail("库存不足");
+        }
+
+        if (flag==2){
+            log.info("进入该分支：");
+            return Result.fail("该用户不能重复下单");
+        }
+
+        VoucherOrder voucherOrder=new VoucherOrder();
+        long voucherorderId = redisWorker.createID("seckill");
+        voucherOrder.setId(voucherorderId);
+        voucherOrder.setVoucherId(voucherId);
+        voucherOrder.setUserId(userid);
+        voucherOrder.setCreateTime(LocalDateTime.now());
+        orderTasks.add(voucherOrder);
+        return Result.ok(voucherorderId);
+
+    }
+
+
+
+
+    /*@Override
     //再这个地方加事务，会导致锁释放之后才提交事务，一定要先提交事务再释放锁
     public Result killVoucher(Long voucherId) {
 
@@ -71,7 +172,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
 
         //校验同一用户只能下一单,查数量，这个地方有查询，有更新还是会存在线程安全问题，可以加锁，一个用户获得自己的锁
-       /* Long userid = UserHolder.getUser().getId();
+       *//* Long userid = UserHolder.getUser().getId();
         //字符串是不可变型，每次tostring会创建一个新的对象，用intern可以在常量池找到同一个
         synchronized (userid.toString().intern()){
             //锁一定加在事务之前，保证事务提交之后再释放锁
@@ -81,7 +182,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             //注意设置暴露代理对象
             IVoucherOrderService proxy = (IVoucherOrderService) AopContext.currentProxy();
             proxy.createVoucherid(voucherId);
-        }*/
+        }*//*
 
         //不同进程不同线程的分布式锁
         Long userid = UserHolder.getUser().getId();
@@ -99,11 +200,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         }
     }
 
-    /** return
+    *//** return
      * 一个用户下一单
      * @param voucherId
      * @return
-     */
+     *//*
     @Transactional
     @Override
     public  Result createVoucherid(Long voucherId){
@@ -124,6 +225,16 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         if (!success){
             return Result.fail("秒杀失败");
         }
+        //将已经下单的用户存入redis，选择set集合，保证用户不重复
+        Long add = stringRedisTemplate.opsForSet().add(RedisConstants.SECKILL_ORDER_KEY + voucherId,
+                userid.toString());
+        if (add==0){
+            return Result.fail("用户不可重复下单");
+        }
+        Long remain = stringRedisTemplate.opsForValue().increment(RedisConstants.SECKILL_STOCK_KEY + voucherId, -1);
+        if (remain<0){
+            return Result.fail("库存不足");
+        }
         //生成优惠卷订单
         VoucherOrder voucherOrder=new VoucherOrder();
         long voucherorderId = redisWorker.createID("seckill");
@@ -133,5 +244,5 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         voucherOrder.setCreateTime(LocalDateTime.now());
         save(voucherOrder);
         return Result.ok();
-    }
+    }*/
 }
