@@ -1,7 +1,10 @@
 --定义3个变量，stockkey,orderkey,userid,
 local stock=tonumber(redis.call('GET',KEYS[1]))
 local orderkey=KEYS[2]
-local userid=ARGV[1]
+local userId=ARGV[1]
+local streamKey=KEYS[3]
+local voucherId=ARGV[2]
+local orderId=ARGV[3]
 
 --依次校验
 if stock<=0  then
@@ -9,11 +12,14 @@ if stock<=0  then
 end
 
 --集合可以通过sismember来判断,orderkey不存在会返回0,这里要显示判断，在lua脚本中，数值0也是true
-if redis.call('SISMEMBER',orderkey,userid)==1 then
+if redis.call('SISMEMBER',orderkey,userId)==1 then
     return 2
 end
 
 --扣减库存并加入下单用户
 redis.call('DECR',KEYS[1])
-redis.call('SADD',orderkey,userid)
+redis.call('SADD',orderkey,userId)
+
+--给消息队列发消息，也就是传递voucherorder的信息,*默认生成消息id
+redis.call('XADD',streamKey,'*','id',orderId,'voucherId',voucherId,'userId',userId)
 return 0

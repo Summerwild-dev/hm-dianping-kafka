@@ -1,5 +1,8 @@
 package com.hmdp.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
@@ -12,19 +15,23 @@ import com.hmdp.utils.*;
 import io.netty.util.concurrent.SingleThreadEventExecutor;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.ibatis.javassist.bytecode.analysis.Util;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.PostConstruct;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;
+
 
 /**
  * <p>
@@ -47,6 +54,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
 
+    private static final String streamKey="stream.orders";
+
     //加入秒杀资格lua脚本
     private static final DefaultRedisScript<Long> sekillQualify;
     static {
@@ -57,8 +66,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     }
 
     //定义阻塞队列
-    private BlockingQueue<VoucherOrder> orderTasks=new ArrayBlockingQueue<>(1024*1024);
-   //定义线程池
+    //private BlockingQueue<VoucherOrder> orderTasks=new ArrayBlockingQueue<>(1024*1024);
+    //定义线程池,这个线程池主要用于提交异步线程任务
     private static final ExecutorService SEKILL_ORDER_EXECUTOR=Executors.newSingleThreadExecutor();
 
 
@@ -68,14 +77,57 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         public void run() {
             while (true){
                 try {
-                    //获取队列中的订单信息
-                    VoucherOrder order = orderTasks.take();
-                    //把订单信息加入到数据库
-                    handleVoucherOrder(order);
+                    List<MapRecord<String, Object, Object>> list = stringRedisTemplate.opsForStream().read(Consumer.from("g1", "c1"),
+                            StreamReadOptions.empty().count(1).block(Duration.ofSeconds(2)),
+                            StreamOffset.create(streamKey, ReadOffset.lastConsumed()));
+                    if (list==null || list.isEmpty()){
+                        //结束本次循环，开始下一次循环
+                        continue;
+                    }
+                    //这里的string是消息的编号
+                    for (MapRecord<String, Object, Object> entries : list) {
+                        VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(entries.getValue(), new VoucherOrder(), true);
+
+                        handleVoucherOrder(voucherOrder);
+                        //处理完打一下标志
+                        stringRedisTemplate.opsForStream().acknowledge(streamKey, "g1", entries.getId());
+                    }
                 } catch (Exception e) {
-                    log.error("订单处理异常",e);
-                    e.printStackTrace();
+                    log.error("订单处理失败");
+                    try {
+                        handlePendingList();
+                    } catch (InterruptedException ex) {
+                        throw new RuntimeException(ex);
+                    }
                 }
+                }
+            }
+        }
+
+
+    //处理异常消息
+    private void handlePendingList() throws InterruptedException {
+        while (true) {
+            try {
+                //读取待确认消息
+                List<MapRecord<String, Object, Object>> list = stringRedisTemplate.opsForStream().read(Consumer.from("g1", "c1"),
+                        StreamReadOptions.empty().count(1).block(Duration.ofSeconds(2)),
+                        StreamOffset.create(streamKey, ReadOffset.from("0")));
+                if (list==null || list.isEmpty()){
+                  break;
+                }
+                //这里的string是消息的编号
+                for (MapRecord<String, Object, Object> entries : list) {
+                    VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(entries.getValue(), new VoucherOrder(), true);
+
+                    handleVoucherOrder(voucherOrder);
+                    //处理完打一下标志
+                    stringRedisTemplate.opsForStream().acknowledge(streamKey, "g1", entries.getId());
+                    }
+
+            } catch (Exception e) {
+                 log.error("处理pending-list异常");
+                 Thread.sleep(20);
             }
         }
     }
@@ -123,8 +175,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         String stckKey=RedisConstants.SECKILL_STOCK_KEY+voucherId;
         String orderKey=RedisConstants.SECKILL_ORDER_KEY+voucherId;
         Long userid = UserHolder.getUser().getId();
+        long voucherorderId = redisWorker.createID("seckill");
+
         //调用list工具类,调用lua脚本保证原子性
-        Long flag = stringRedisTemplate.execute(sekillQualify, List.of(stckKey, orderKey), userid.toString());
+        Long flag = stringRedisTemplate.execute(sekillQualify, List.of(stckKey, orderKey,streamKey),
+                userid.toString(),voucherId.toString(),String.valueOf(voucherorderId));
         if (flag==1){
             return Result.fail("库存不足");
         }
@@ -133,14 +188,16 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
             log.info("进入该分支：");
             return Result.fail("该用户不能重复下单");
         }
+        //阻塞队列
+       /* VoucherOrder voucherOrder=new VoucherOrder();
 
-        VoucherOrder voucherOrder=new VoucherOrder();
-        long voucherorderId = redisWorker.createID("seckill");
         voucherOrder.setId(voucherorderId);
         voucherOrder.setVoucherId(voucherId);
         voucherOrder.setUserId(userid);
-        voucherOrder.setCreateTime(LocalDateTime.now());
-        orderTasks.add(voucherOrder);
+
+        orderTasks.add(voucherOrder);*/
+
+        //消息队列
         return Result.ok(voucherorderId);
 
     }
