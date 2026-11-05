@@ -1,9 +1,12 @@
 package com.hmdp.service.impl;
 
+import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.util.BooleanUtil;
+import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
+import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Blog;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.BlogMapper;
@@ -13,11 +16,16 @@ import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.SystemConstants;
 import com.hmdp.utils.UserHolder;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static net.sf.jsqlparser.util.validation.metadata.NamedObject.user;
 
 /**
  * <p>
@@ -27,6 +35,7 @@ import java.util.List;
  * @author 虎哥
  * @since 2021-12-22
  */
+@Slf4j
 @Service
 public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IBlogService {
 
@@ -84,10 +93,22 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
      */
     private void isBlogLiked(Blog blog) {
         //判断当前用户是否点过赞
-        Long userId = UserHolder.getUser().getId();
-        Boolean islike = stringRedisTemplate.opsForSet().isMember(RedisConstants.BLOG_LIKED_KEY + blog.getId(),
+        UserDTO user = UserHolder.getUser();
+        if (user==null){
+            log.info("用户未登录");
+            return;
+        }
+        Long userId = user.getId();
+        Double score = stringRedisTemplate.opsForZSet().score(RedisConstants.BLOG_LIKED_KEY + blog.getId(),
                userId.toString());
-        blog.setIsLike(BooleanUtil.isTrue(islike));
+        if (score == null){
+            blog.setIsLike(Boolean.FALSE);
+
+        }else {
+            blog.setIsLike(Boolean.TRUE);
+        }
+
+
     }
 
     /**
@@ -97,20 +118,27 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
      */
     @Override
     public Result likeBlog(Long id) {
-        Long userId = UserHolder.getUser().getId();
-        //查询是否点赞
-        Boolean islike = stringRedisTemplate.opsForSet().isMember(RedisConstants.BLOG_LIKED_KEY + id, userId.toString());
-        if (Boolean.TRUE.equals(islike)) {
+        //判断当前用户是否点过赞
+        UserDTO user = UserHolder.getUser();
+        if (user==null){
+            log.info("用户未登录");
+            return Result.fail("用户未登录");
+        }
+        Long userId = user.getId();
+        //查询是否点赞->查询分数
+        Double score = stringRedisTemplate.opsForZSet().score(RedisConstants.BLOG_LIKED_KEY + id, userId.toString());
+        if (score!=null) {
             //取消点赞
             //redis移除用户
-            stringRedisTemplate.opsForSet().remove(RedisConstants.BLOG_LIKED_KEY + id, userId.toString());
+            stringRedisTemplate.opsForZSet().remove(RedisConstants.BLOG_LIKED_KEY + id, userId.toString());
             // 修改点赞数量
             boolean issuccess = update().setSql("liked = liked - 1").eq("id", id).update();
             if (!issuccess){
                 return Result.fail("取消点赞失败");
             }
         } else {
-            stringRedisTemplate.opsForSet().add(RedisConstants.BLOG_LIKED_KEY + id, userId.toString());
+            stringRedisTemplate.opsForZSet().add(RedisConstants.BLOG_LIKED_KEY + id, userId.toString(),
+                    System.currentTimeMillis());
             // 修改点赞数量
             boolean issuccess = update().setSql("liked = liked + 1").eq("id", id).update();
             if (!issuccess){
@@ -120,6 +148,32 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         return Result.ok();
     }
 
-   
+    /**
+     * 点赞排行榜
+     * @param id
+     * @return
+     */
+    @Override
+    public Result blogLikes(Long id) {
+        //根据博客id在redis里查点赞用户
+        // redis zset range 返回的Set是LinkedHashSet，有序
+        Set<String> userIds = stringRedisTemplate.opsForZSet()
+                .range(RedisConstants.BLOG_LIKED_KEY + id, 0, 4);
+        if (userIds.isEmpty()){
+            return Result.ok();
+        }
+        //转换成整型包装类
+        List<Long> ids = userIds.stream().map(Long::valueOf)
+                .collect(Collectors.toList());
+        String idsStr = StrUtil.join(",", ids);
+        //根据用户id查用户信息
+        List<User> users = userService.query().in("id", ids)
+                .last("ORDER BY FIELD (id," + idsStr + ")").list();
+        //返回userdto
+        List<UserDTO> userDtos = users.stream().map(user -> BeanUtil.copyProperties(user, UserDTO.class))
+                .collect(Collectors.toList());
+        return Result.ok(userDtos);
+    }
+
 
 }

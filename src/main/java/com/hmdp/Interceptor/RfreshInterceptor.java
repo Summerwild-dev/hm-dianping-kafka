@@ -44,16 +44,13 @@ public class RfreshInterceptor implements HandlerInterceptor {
         }
 
         Map<Object, Object> entries = stringRedisTemplate.opsForHash().entries(RedisConstants.LOGIN_USER_KEY+token);
+        if (entries==null ||entries.isEmpty()){
+            return true;
+        }
         //获得对象
 
         UserDTO userDTO=new UserDTO();
         BeanUtil.fillBeanWithMap(entries,userDTO, CopyOptions.create().setIgnoreNullValue(true));
-
-        //刷新拦截器直接放行就可以
-        if (userDTO == null) {
-
-            return true;
-        }
 
 
         //保存用户到threadlocal，用来存储信息

@@ -9,10 +9,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
-
-
-
-
+import static net.sf.jsqlparser.util.validation.metadata.NamedObject.user;
 
 
 public class LoginInterceptor implements HandlerInterceptor {
@@ -20,7 +17,7 @@ public class LoginInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
 
         UserDTO user = UserHolder.getUser();
-        if (user == null){
+        if (user== null){
             response.setStatus(401);
             return false;
         }

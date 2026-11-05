@@ -83,11 +83,11 @@ public class BlogController {
         return blogService.queryBlog(id);
     }
     /**
-     * 点赞
+     * 点赞排行榜
      */
     @GetMapping("/likes/{id}")
     public Result like(@PathVariable Long id){
-          return null;
+          return blogService.blogLikes(id);
     }
 
 }
