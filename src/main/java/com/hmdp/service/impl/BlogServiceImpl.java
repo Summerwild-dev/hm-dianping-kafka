@@ -6,12 +6,15 @@ import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
+import com.hmdp.dto.ScrollResult;
 import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Blog;
+import com.hmdp.entity.Follow;
 import com.hmdp.entity.User;
 import com.hmdp.mapper.BlogMapper;
 import com.hmdp.service.IBlogService;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.hmdp.service.IFollowService;
 import com.hmdp.service.IUserService;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.SystemConstants;
@@ -19,8 +22,10 @@ import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -44,6 +49,9 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
 
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
+
+    @Autowired
+    private IFollowService followService;
 
     @Override
     public Result queryHotBlog(Integer current) {
@@ -173,6 +181,91 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         List<UserDTO> userDtos = users.stream().map(user -> BeanUtil.copyProperties(user, UserDTO.class))
                 .collect(Collectors.toList());
         return Result.ok(userDtos);
+    }
+
+    /**
+     * 保存博客并发送
+     * @param blog
+     * @return
+     */
+    @Override
+    public Result saveBlogs(Blog blog) {
+        // 获取登录用户
+        UserDTO user = UserHolder.getUser();
+        if (user==null){
+            return Result.fail("用户未登录");
+        }
+        Long userId = user.getId();
+        blog.setUserId(user.getId());
+        // 保存探店博文
+         save(blog);
+        Long blogId = blog.getId();
+        //发送到粉丝收件箱
+        //1.查询粉丝id
+        List<Follow> followers = followService.query().eq("follow_user_id", userId).list();
+        if (followers==null || followers.isEmpty()){
+            return Result.ok(blogId);
+        }
+        //2.发送到收件箱
+        for (Follow follower : followers) {
+            stringRedisTemplate.opsForZSet().add(RedisConstants.FOLLOW_BLOG_KEY+follower.getUserId()
+                    ,blogId.toString(),System.currentTimeMillis());
+        }
+        // 返回id
+        return Result.ok(blogId);
+    }
+
+    /**
+     * 推送blog，滚动分页查询，采用的是推模式，所以直接去收件箱拉取就可以
+     * @param offset
+     * @param lastId
+     * @return
+     */
+    @Override
+    public Result pushBlog(Integer offset, Long lastId) {
+        if (UserHolder.getUser()==null){
+            return Result.fail("用户未登录");
+        }
+        Long userId = UserHolder.getUser().getId();
+        Set<ZSetOperations.TypedTuple<String>> typedTuples = stringRedisTemplate.opsForZSet().reverseRangeByScoreWithScores(
+                RedisConstants.FOLLOW_BLOG_KEY + userId, 0.0, lastId.doubleValue(), offset, 3
+        );
+        if (typedTuples==null||typedTuples.isEmpty()){
+            return Result.ok();
+        }
+        Integer os=1;
+        Double mintime=lastId.doubleValue();
+        List<String> Idsl=new ArrayList<>();
+        //记录最小时间戳和相同个数
+        for (ZSetOperations.TypedTuple<String> typedTuple : typedTuples) {
+            //反正遍历到最后，就是新的最小时间戳
+            Double time=typedTuple.getScore();
+            if (time == mintime){
+                os++;
+            }else {
+                os=1;
+            }
+            Idsl.add(typedTuple.getValue());
+            mintime= time;
+        }
+        //查询博客和用户信息
+        List<Long> blogIds = Idsl.stream().map(Long::valueOf).collect(Collectors.toList());
+        String idstr = StrUtil.join(",", blogIds);
+        List<Blog> blogs = query().in("id", blogIds)
+                .last("order by field (id," + idstr + ")").list();
+        for (Blog blog : blogs) {
+            Long userId1 = blog.getUserId();
+            User user = userService.getById(userId1);
+            blog.setIcon(user.getIcon());
+            blog.setName(user.getNickName());
+            isBlogLiked(blog);
+        }
+        //封装结果
+        ScrollResult scrollResult=new ScrollResult();
+        scrollResult.setList(blogs);
+        scrollResult.setMinTime(mintime.longValue());
+        scrollResult.setOffset(os);
+        return Result.ok(scrollResult);
     }
 
 

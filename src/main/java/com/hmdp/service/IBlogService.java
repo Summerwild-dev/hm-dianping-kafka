@@ -22,4 +22,8 @@ public interface IBlogService extends IService<Blog> {
     Result likeBlog(Long id);
 
     Result blogLikes(Long id);
+
+    Result saveBlogs(Blog blog);
+
+    Result pushBlog(Integer offset, Long lastId);
 }

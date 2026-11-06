@@ -45,4 +45,7 @@ public class FollowController {
     public Result commonFollow(@PathVariable Long id){
         return followService.commonFollow(id);
     }
+
+
+
 }
