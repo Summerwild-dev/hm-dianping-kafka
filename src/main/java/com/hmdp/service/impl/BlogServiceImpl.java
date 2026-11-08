@@ -235,7 +235,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         }
         Integer os=1;
         Double mintime=lastId.doubleValue();
-        List<String> Idsl=new ArrayList<>();
+        List<String> Idsl=new ArrayList<>(typedTuples.size());
         //记录最小时间戳和相同个数
         for (ZSetOperations.TypedTuple<String> typedTuple : typedTuples) {
             //反正遍历到最后，就是新的最小时间戳

@@ -29,4 +29,7 @@ public class RedisConstants {
     public static final String FOLLOW_KEY="follow:";
 
     public static final String FOLLOW_BLOG_KEY= "follow:blog:";
+
+    //附近商户相关
+    public static final String SHOP_LOCATION_KEY="shop:location:";
 }
