@@ -18,11 +18,15 @@ import com.hmdp.utils.UserHolder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.connection.BitFieldSubCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import javax.servlet.http.HttpSession;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -141,6 +145,67 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     public UserDTO getUser() {
         UserDTO userDTO=UserHolder.getUser();
         return userDTO;
+    }
+
+    /**
+     * 签到功能
+     * @return
+     */
+    @Override
+    public Result sign() {
+        Long userId = UserHolder.getUser().getId();
+        DateTimeFormatter formatter=DateTimeFormatter.ofPattern("yyyyMM");
+        LocalDateTime now=LocalDateTime.now();
+        String suffix=now.format(formatter);
+        String key=RedisConstants.USER_SIGN_KEY+userId+":"+suffix;
+
+       //获取今天在这个月的第几天
+        int day = now.getDayOfMonth();
+
+        //存入redis,其它会自动补齐
+        stringRedisTemplate.opsForValue().setBit(key,day-1,true);
+        return Result.ok();
+
+    }
+
+    /**
+     * 签到统计
+     * @return
+     */
+    @Override
+    public Result signCount() {
+        Long userId = UserHolder.getUser().getId();
+        DateTimeFormatter formatter=DateTimeFormatter.ofPattern("yyyyMM");
+        LocalDateTime now=LocalDateTime.now();
+        String suffix=now.format(formatter);
+        String key=RedisConstants.USER_SIGN_KEY+userId+":"+suffix;
+
+        //获取今天在这个月的第几天
+        int day = now.getDayOfMonth();
+
+        //从最后一天统计，然后右移，做位运算，bitfield key get u14 0,返回十进制数
+        List<Long> longs = stringRedisTemplate.opsForValue().bitField(key, BitFieldSubCommands.create()
+                .get(BitFieldSubCommands.BitFieldType.unsigned(day)).valueAt(0)
+        );
+        
+        if (longs==null || longs.isEmpty()){
+            return Result.ok(0);
+        }
+
+        Long num = longs.get(0);
+        if (num==null){
+            return Result.ok(0);
+        }
+        int count=0;
+        //计算，位运算会自动转化成二进制,或运算
+        while (true){
+            if ((num & 1)==0){
+               break;
+            }
+            count++;
+            num>>>=1;
+        }
+        return Result.ok(count);
     }
 
     /**

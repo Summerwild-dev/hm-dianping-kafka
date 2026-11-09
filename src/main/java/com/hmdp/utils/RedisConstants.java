@@ -32,4 +32,7 @@ public class RedisConstants {
 
     //附近商户相关
     public static final String SHOP_LOCATION_KEY="shop:location:";
+
+
+
 }

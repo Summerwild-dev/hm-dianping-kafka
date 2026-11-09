@@ -24,4 +24,8 @@ public interface IUserService extends IService<User> {
 
 
     UserDTO getUser();
+
+    Result sign();
+
+    Result signCount();
 }
