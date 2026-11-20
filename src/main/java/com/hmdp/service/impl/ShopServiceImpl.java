@@ -6,6 +6,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.hmdp.dto.Result;
+import com.hmdp.dto.UserDTO;
 import com.hmdp.entity.Shop;
 import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
@@ -14,6 +15,7 @@ import com.hmdp.utils.CacheClient;
 import com.hmdp.utils.RedisConstants;
 import com.hmdp.utils.RedisData;
 import com.hmdp.utils.SystemConstants;
+import com.hmdp.utils.UserHolder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResult;
@@ -165,6 +167,28 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
 
         return Result.ok(shops);
 
+    }
+
+    /**
+     * 记录用户访问，统计UV
+     */
+    @Override
+    public Result incrementShopUv(Long id) {
+        UserDTO user = UserHolder.getUser();
+        if (user == null) {
+            return Result.ok();
+        }
+        stringRedisTemplate.opsForHyperLogLog().add(RedisConstants.SHOP_UV_KEY + id, user.getId().toString());
+        return Result.ok();
+    }
+
+    /**
+     * 查询店铺UV
+     */
+    @Override
+    public Result queryShopUv(Long id) {
+        Long uv = stringRedisTemplate.opsForHyperLogLog().size(RedisConstants.SHOP_UV_KEY + id);
+        return Result.ok(uv);
     }
 
 

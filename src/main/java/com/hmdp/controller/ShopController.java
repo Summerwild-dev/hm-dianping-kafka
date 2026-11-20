@@ -33,9 +33,7 @@ public class ShopController {
      */
     @GetMapping("/{id}")
     public Result queryShopById(@PathVariable("id") Long id) {
-
-       shopService.getShopById(id);
-       return shopService.getShopById(id);
+        return shopService.getShopById(id);
     }
 
     /**
@@ -77,6 +75,22 @@ public class ShopController {
     ) {
         return shopService.queryShopByType(typeId,current,x,y);
         //return Result.ok(page.getRecords());
+    }
+
+    /**
+     * 记录用户访问，统计UV
+     */
+    @PostMapping("/uv/{id}")
+    public Result incrementShopUv(@PathVariable("id") Long id) {
+        return shopService.incrementShopUv(id);
+    }
+
+    /**
+     * 查询店铺UV
+     */
+    @GetMapping("/uv/{id}")
+    public Result queryShopUv(@PathVariable("id") Long id) {
+        return shopService.queryShopUv(id);
     }
 
     /**

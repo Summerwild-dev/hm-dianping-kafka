@@ -20,4 +20,8 @@ public interface IShopService extends IService<Shop> {
 
 
     Result queryShopByType(Integer typeId, Integer current, Double x, Double y);
+
+    Result incrementShopUv(Long id);
+
+    Result queryShopUv(Long id);
 }

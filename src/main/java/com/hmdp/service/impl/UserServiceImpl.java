@@ -48,6 +48,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
 
+    /**
+     * 发送验证码
+     * @param phone
+     * @param session
+     * @return
+     */
     @Override
     public Result sendCode(String phone, HttpSession session) {
        /* // 发送短信验证码并保存验证码
@@ -74,6 +80,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
         return Result.ok();
     }
 
+    /**
+     * 登录
+     * @param loginForm
+     * @param session
+     * @return
+     */
     @Override
     public Result login(LoginFormDTO loginForm, HttpSession session) {
        /* //获取号码，session版本
@@ -209,6 +221,17 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
     }
 
     /**
+     * 登出
+     * @param token
+     * @return
+     */
+    @Override
+    public Result logout(String token) {
+        stringRedisTemplate.delete(RedisConstants.LOGIN_USER_KEY + token);
+        return Result.ok();
+    }
+
+    /**
      * 创建新用户
      * @param phone
      * @return
@@ -220,6 +243,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         save(user);
         return user;
+
+
     }
 }
 
