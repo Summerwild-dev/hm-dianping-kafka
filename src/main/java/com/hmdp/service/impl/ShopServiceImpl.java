@@ -201,7 +201,7 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
         Boolean lock = stringRedisTemplate.opsForValue()
                 .setIfAbsent(key, "1");
 
-        return lock;
+        return Boolean.TRUE.equals(lock);
 
     }
 

@@ -233,20 +233,19 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         if (typedTuples==null||typedTuples.isEmpty()){
             return Result.ok();
         }
-        Integer os=1;
-        Double mintime=lastId.doubleValue();
-        List<String> Idsl=new ArrayList<>(typedTuples.size());
-        //记录最小时间戳和相同个数
+        int os = 1;
+        long minTime = 0;
+        List<String> Idsl = new ArrayList<>(typedTuples.size());
+        // 记录最小时间戳和相同个数
         for (ZSetOperations.TypedTuple<String> typedTuple : typedTuples) {
-            //反正遍历到最后，就是新的最小时间戳
-            Double time=typedTuple.getScore();
-            if (time == mintime){
+            long time = typedTuple.getScore().longValue();
+            if (time == minTime) {
                 os++;
-            }else {
-                os=1;
+            } else {
+                minTime = time;
+                os = 1;
             }
             Idsl.add(typedTuple.getValue());
-            mintime= time;
         }
         //查询博客和用户信息
         List<Long> blogIds = Idsl.stream().map(Long::valueOf).collect(Collectors.toList());
@@ -263,7 +262,7 @@ public class BlogServiceImpl extends ServiceImpl<BlogMapper, Blog> implements IB
         //封装结果
         ScrollResult scrollResult=new ScrollResult();
         scrollResult.setList(blogs);
-        scrollResult.setMinTime(mintime.longValue());
+        scrollResult.setMinTime(minTime);
         scrollResult.setOffset(os);
         return Result.ok(scrollResult);
     }

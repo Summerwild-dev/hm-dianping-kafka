@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.ibatis.javassist.bytecode.analysis.Util;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -54,6 +55,11 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
 
+    // 注入自身代理，用于让 @Transactional 生效（同类自调用会绕过 Spring AOP）
+    @Autowired
+    @Lazy
+    private VoucherOrderServiceImpl self;
+
     private static final String streamKey="stream.orders";
 
     //加入秒杀资格lua脚本
@@ -88,7 +94,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     for (MapRecord<String, Object, Object> entries : list) {
                         VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(entries.getValue(), new VoucherOrder(), true);
 
-                        handleVoucherOrder(voucherOrder);
+                        self.handleVoucherOrder(voucherOrder);
                         //处理完打一下标志
                         stringRedisTemplate.opsForStream().acknowledge(streamKey, "g1", entries.getId());
                     }
@@ -120,7 +126,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 for (MapRecord<String, Object, Object> entries : list) {
                     VoucherOrder voucherOrder = BeanUtil.fillBeanWithMap(entries.getValue(), new VoucherOrder(), true);
 
-                    handleVoucherOrder(voucherOrder);
+                    self.handleVoucherOrder(voucherOrder);
                     //处理完打一下标志
                     stringRedisTemplate.opsForStream().acknowledge(streamKey, "g1", entries.getId());
                     }

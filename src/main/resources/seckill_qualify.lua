@@ -7,7 +7,7 @@ local voucherId=ARGV[2]
 local orderId=ARGV[3]
 
 --依次校验
-if stock<=0  then
+if not stock or stock <= 0 then
  return 1
 end
 

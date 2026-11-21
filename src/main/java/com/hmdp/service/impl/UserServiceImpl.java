@@ -123,7 +123,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements IU
 
         //redis中取出code
         String cacheCode = stringRedisTemplate.opsForValue().get(RedisConstants.LOGIN_CODE_KEY+phone);
-        if(! code.equals(cacheCode)){
+        if(cacheCode == null || !code.equals(cacheCode)){
             return Result.fail("验证码错误");
         }
 
