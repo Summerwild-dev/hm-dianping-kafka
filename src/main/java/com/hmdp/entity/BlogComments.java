@@ -1,6 +1,7 @@
 package com.hmdp.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -9,6 +10,7 @@ import lombok.experimental.Accessors;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * <p>
@@ -64,8 +66,33 @@ public class BlogComments implements Serializable {
 
     /**
      * 状态，0：正常，1：被举报，2：禁止查看
+     * 注意：tinyint(1) 有三种取值，不能用 Boolean 接收
      */
-    private Boolean status;
+    private Integer status;
+
+    /**
+     * 评论人昵称（非表字段）
+     */
+    @TableField(exist = false)
+    private String name;
+
+    /**
+     * 评论人头像（非表字段）
+     */
+    @TableField(exist = false)
+    private String icon;
+
+    /**
+     * 当前用户是否点过赞（非表字段）
+     */
+    @TableField(exist = false)
+    private Boolean isLike;
+
+    /**
+     * 一级评论下的回复列表（非表字段）
+     */
+    @TableField(exist = false)
+    private List<BlogComments> replies;
 
     /**
      * 创建时间
