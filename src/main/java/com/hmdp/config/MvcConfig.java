@@ -33,7 +33,7 @@ public class MvcConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         log.info("配置拦截器.....");
         registry.addInterceptor(new LoginInterceptor())
-                .excludePathPatterns("/user/code","/user/login","/shop/**","/shop-type/list","/blog/**")
+                .excludePathPatterns("/user/code","/user/login","/shop/**","/shop-type/list","/blog/**", "/kafka/send")
                 .order(1);
 
         log.info("配置刷新拦截器");

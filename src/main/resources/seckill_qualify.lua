@@ -20,6 +20,6 @@ end
 redis.call('DECR',KEYS[1])
 redis.call('SADD',orderkey,userId)
 
---给消息队列发消息，也就是传递voucherorder的信息,*默认生成消息id
-redis.call('XADD',streamKey,'*','id',orderId,'voucherId',voucherId,'userId',userId)
+--给消息队列发消息，也就是传递voucherorder的信息,*默认生成消息id，kafka不需要向stream添加消息
+--redis.call('XADD',streamKey,'*','id',orderId,'voucherId',voucherId,'userId',userId)
 return 0

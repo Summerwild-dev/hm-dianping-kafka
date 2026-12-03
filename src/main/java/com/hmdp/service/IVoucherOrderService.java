@@ -17,5 +17,5 @@ public interface IVoucherOrderService extends IService<VoucherOrder> {
     Result killVoucher(Long voucherId);
 
 
-
+    void handleVoucherOrder(VoucherOrder order);
 }

@@ -7,6 +7,8 @@ import com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper;
 import com.hmdp.dto.Result;
 import com.hmdp.entity.SeckillVoucher;
 import com.hmdp.entity.VoucherOrder;
+import com.hmdp.kafka.KafkaConsumer;
+import com.hmdp.kafka.KafkaProducer;
 import com.hmdp.mapper.VoucherOrderMapper;
 import com.hmdp.service.ISeckillVoucherService;
 import com.hmdp.service.IVoucherOrderService;
@@ -51,16 +53,21 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private ISeckillVoucherService iSeckillVoucherService;
     @Autowired
     private RedisWorker redisWorker;
+
     //不要自己new,spring管理
     @Autowired
     private StringRedisTemplate stringRedisTemplate;
 
-    // 注入自身代理，用于让 @Transactional 生效（同类自调用会绕过 Spring AOP）
-    @Autowired
+    // 注入自身代理，用于让 @Transactional 生效（同类自调用会绕过 Spring AOP）,stream
+   /* @Autowired
     @Lazy
-    private VoucherOrderServiceImpl self;
+    private VoucherOrderServiceImpl self;*/
 
     private static final String streamKey="stream.orders";
+
+    @Autowired
+    private KafkaProducer kafkaProducer;
+
 
     //加入秒杀资格lua脚本
     private static final DefaultRedisScript<Long> sekillQualify;
@@ -73,12 +80,12 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
     //定义阻塞队列
     //private BlockingQueue<VoucherOrder> orderTasks=new ArrayBlockingQueue<>(1024*1024);
-    //定义线程池,这个线程池主要用于提交异步线程任务
-    private static final ExecutorService SEKILL_ORDER_EXECUTOR=Executors.newSingleThreadExecutor();
+    //定义线程池,这个线程池主要用于提交异步线程任务，stream
+    //private static final ExecutorService SEKILL_ORDER_EXECUTOR=Executors.newSingleThreadExecutor();
 
 
-    //定义一个优惠卷订单处理器,其实就是定义任务类
-    private class VoucherOrderHandler implements Runnable{
+    //定义一个优惠卷订单处理器,其实就是定义任务类,stream
+   /* private class VoucherOrderHandler implements Runnable{
         @Override
         public void run() {
             while (true){
@@ -99,7 +106,7 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                         stringRedisTemplate.opsForStream().acknowledge(streamKey, "g1", entries.getId());
                     }
                 } catch (Exception e) {
-                    log.error("订单处理失败");
+                    log.error("订单处理失败", e);
                     try {
                         handlePendingList();
                     } catch (InterruptedException ex) {
@@ -109,10 +116,10 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 }
             }
         }
+*/
 
-
-    //处理异常消息
-    private void handlePendingList() throws InterruptedException {
+    //处理异常消息,stream
+    /*private void handlePendingList() throws InterruptedException {
         while (true) {
             try {
                 //读取待确认消息
@@ -132,18 +139,18 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                     }
 
             } catch (Exception e) {
-                 log.error("处理pending-list异常");
+                 log.error("处理pending-list异常", e);
                  Thread.sleep(20);
             }
         }
-    }
+    }*/
 
-    // 项目Bean初始化完成，自动启动线程
-    @PostConstruct
+    // 项目Bean初始化完成，自动启动线程,stream
+    /*@PostConstruct
     public void initHandler() {
        SEKILL_ORDER_EXECUTOR.submit(new VoucherOrderHandler());
     }
-
+*/
     @Transactional
     //处理订单
     public void handleVoucherOrder(VoucherOrder order) {
@@ -163,10 +170,19 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
                 //数据库自行减一
                 .setSql("stock=stock-1")
                 .update();
-        if (!success){
+
+
+        /* if (!success){
             log.info("秒杀失败");
             return;
+        }*/
+
+
+        //kafka
+        if (!success) {
+            throw new IllegalStateException("数据库库存扣减失败");
         }
+
         save(order);
     }
 
@@ -180,12 +196,17 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //调用lua脚本判断是否有秒杀资格
         String stckKey=RedisConstants.SECKILL_STOCK_KEY+voucherId;
         String orderKey=RedisConstants.SECKILL_ORDER_KEY+voucherId;
-        Long userid = UserHolder.getUser().getId();
+        Long userId = UserHolder.getUser().getId();
         long voucherorderId = redisWorker.createID("seckill");
 
         //调用list工具类,调用lua脚本保证原子性
         Long flag = stringRedisTemplate.execute(sekillQualify, List.of(stckKey, orderKey,streamKey),
-                userid.toString(),voucherId.toString(),String.valueOf(voucherorderId));
+                userId.toString(),voucherId.toString(),String.valueOf(voucherorderId));
+
+        if (flag == null) {
+            return Result.fail("秒杀异常");
+        }
+
         if (flag==1){
             return Result.fail("库存不足");
         }
@@ -203,7 +224,25 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
         orderTasks.add(voucherOrder);*/
 
-        //消息队列
+        // 构造订单,kafka生产需要
+        VoucherOrder order = new VoucherOrder();
+        order.setId(voucherorderId);
+        order.setUserId(userId);
+        order.setVoucherId(voucherId);
+
+        // 发送 Kafka 消息
+        try {
+            kafkaProducer.sendOrder(order);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.error("订单投递中断：{}", voucherorderId, e);
+            return Result.fail("订单投递结果待确认");
+        } catch (Exception e) {
+            log.error("订单投递异常：{}", voucherorderId, e);
+            return Result.fail("订单投递结果待确认");
+        }
+
+        //消息队列和kafka都需要
         return Result.ok(voucherorderId);
 
     }
