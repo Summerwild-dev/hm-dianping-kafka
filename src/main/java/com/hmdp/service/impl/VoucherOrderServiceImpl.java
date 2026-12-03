@@ -1,6 +1,7 @@
 package com.hmdp.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper;
@@ -64,6 +65,8 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
     private VoucherOrderServiceImpl self;*/
 
     private static final String streamKey="stream.orders";
+
+    private static final String pendingKey=RedisConstants.SECKILL_PENDING_KEY;
 
     @Autowired
     private KafkaProducer kafkaProducer;
@@ -196,12 +199,21 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
         //调用lua脚本判断是否有秒杀资格
         String stckKey=RedisConstants.SECKILL_STOCK_KEY+voucherId;
         String orderKey=RedisConstants.SECKILL_ORDER_KEY+voucherId;
+
         Long userId = UserHolder.getUser().getId();
         long voucherorderId = redisWorker.createID("seckill");
 
-        //调用list工具类,调用lua脚本保证原子性
-        Long flag = stringRedisTemplate.execute(sekillQualify, List.of(stckKey, orderKey,streamKey),
-                userId.toString(),voucherId.toString(),String.valueOf(voucherorderId));
+
+        // 构造订单,kafka生产需要
+        VoucherOrder order = new VoucherOrder();
+        order.setId(voucherorderId);
+        order.setUserId(userId);
+        order.setVoucherId(voucherId);
+        String orderJson = JSONUtil.toJsonStr(order);
+
+        //调用list工具类,调用lua脚本保证原子性,构造订单需要在lua脚本之前，lua脚本会存储pending订单消息
+        Long flag = stringRedisTemplate.execute(sekillQualify, List.of(stckKey, orderKey,pendingKey),
+                userId.toString(), StrUtil.toString(voucherorderId),orderJson);
 
         if (flag == null) {
             return Result.fail("秒杀异常");
@@ -224,22 +236,17 @@ public class VoucherOrderServiceImpl extends ServiceImpl<VoucherOrderMapper, Vou
 
         orderTasks.add(voucherOrder);*/
 
-        // 构造订单,kafka生产需要
-        VoucherOrder order = new VoucherOrder();
-        order.setId(voucherorderId);
-        order.setUserId(userId);
-        order.setVoucherId(voucherId);
+
 
         // 发送 Kafka 消息
         try {
-            kafkaProducer.sendOrder(order);
+            kafkaProducer.sendOrder(
+                    String.valueOf(voucherorderId), orderJson);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            log.error("订单投递中断：{}", voucherorderId, e);
-            return Result.fail("订单投递结果待确认");
+            log.error("订单投递中断，等待补偿：{}",voucherorderId, e);
         } catch (Exception e) {
-            log.error("订单投递异常：{}", voucherorderId, e);
-            return Result.fail("订单投递结果待确认");
+            log.error("订单投递异常，等待补偿：{}", voucherorderId, e);
         }
 
         //消息队列和kafka都需要

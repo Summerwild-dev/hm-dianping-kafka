@@ -35,6 +35,8 @@ public class RedisConstants {
     //附近商户相关
     public static final String SHOP_LOCATION_KEY="shop:location:";
 
+    public static final String SECKILL_PENDING_KEY = "seckill:pending:orders";
+
 
 
 }
